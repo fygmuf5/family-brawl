@@ -7,12 +7,13 @@ using UnityEngine.Networking;
 namespace ApexStrike
 {
     /// <summary>
-    /// 真實氣象串接 (中央氣象署 Open Data，需要授權碼，見 WeatherAPIConfig)。
-    /// - 一次請求取得全台所有自動氣象站的即時觀測 (O-A0001-001)
+    /// 真實氣象串接，預設就是即時天氣，玩家不用設定任何東西。
+    /// - 有中央氣象署授權碼 (見 WeatherAPIConfig)：一次請求取得全台所有自動氣象站的即時觀測 (O-A0001-001)
+    /// - 沒有授權碼或氣象署連線失敗：改用免金鑰的 Open-Meteo (本地 1 個地點；展示切換時才查全台地點)
+    /// - 離線模式 (選單「天氣來源」)：完全不連線，固定舒適晴天，F1~F7 改用模擬天氣；會記住選擇
     /// - 本地天氣 (預設桃園市龜山區)：挑目標鄉鎮的測站
     /// - 展示切換 (F1 晴天 / F2 雨天 / F3 高溫 / F4 寒流 / F6 強風)：從全台測站中
     ///   挑出「現在真的是這種天氣」的地方，套用它的真實資料；全台都沒有時改用最接近的地點並說明
-    /// - 沒有授權碼：不連線，直接進離線預設模式並提示要設定授權碼
     /// - 自動輪播 (F7)：每隔一段時間 (預設 30 秒) 自動換成另一種全台真實天氣，只輪播現在真的存在的天氣
     /// - 設定檔：Assets/StreamingAssets/WeatherAPIConfig.json (已加入 .gitignore，不會進 Git)
     /// - 非同步請求 (UnityWebRequest + Coroutine)，不卡主執行緒
@@ -31,8 +32,14 @@ namespace ApexStrike
         public string Status { get; private set; } = "連線中…";
         public string OverrideName { get; private set; }
         public string ConfigPath { get; private set; }
-        public string Provider => "中央氣象署";
-        public const string NoKeyMessage = "需要中央氣象署授權碼 (環境變數 CWA_API_KEY 或設定檔 ApiKey)";
+        /// <summary>目前資料的來源 (中央氣象署 / Open-Meteo)。</summary>
+        public string Provider { get; private set; } = "";
+        bool scanFromCwa;   // 上次成功的來源是氣象署 → 全台資料和本地天氣是同一次請求
+
+        // ------------------------------------------------------------ 離線模式
+        const string OfflineKey = "FamilyBrawl_OfflineWeather";
+        /// <summary>玩家選擇不連線。預設 false = 即時天氣。</summary>
+        public bool OfflineMode { get; private set; }
 
         /// <summary>天氣資料改變 (API 回來、展示切換) 時觸發。</summary>
         public event System.Action Changed;
@@ -59,9 +66,31 @@ namespace ApexStrike
         void Awake()
         {
             LoadConfig();
+            OfflineMode = PlayerPrefs.GetInt(OfflineKey, 0) == 1;
+            Live = Current = OfflineWeather();
+            if (OfflineMode) ShowLive();
+        }
+
+        WeatherData OfflineWeather()
+        {
             var d = WeatherData.ComfortDefault;
             d.Location = Config.HomePlace.Display;
-            Live = d; Current = d;
+            return d;
+        }
+
+        /// <summary>選單「天氣來源」：切換即時天氣 / 離線模式。</summary>
+        public void SetOfflineMode(bool off)
+        {
+            if (OfflineMode == off) return;
+            OfflineMode = off;
+            PlayerPrefs.SetInt(OfflineKey, off ? 1 : 0);
+            PlayerPrefs.Save();
+            AutoCycle = false;
+            demoSerial++;
+            cycleIdx = 0;
+            if (!off && !HasLiveData) Status = "連線中…";
+            if (!off) Refresh(true);   // 先開始連線，ShowLive 才會顯示「連線中」
+            ShowLive();
         }
 
         void Start()
@@ -73,7 +102,7 @@ namespace ApexStrike
         void Update()
         {
             // 本地天氣定期更新 (預設 10 分鐘)；展示切換期間也會在背景更新
-            if (!Fetching && Time.unscaledTime - lastFetch > Mathf.Max(1, Config.RefreshMinutes) * 60f) Refresh(true);
+            if (!OfflineMode && !Fetching && Time.unscaledTime - lastFetch > Mathf.Max(1, Config.RefreshMinutes) * 60f) Refresh(true);
             if (AutoCycle && !cycleBusy)
             {
                 cycleT -= Time.unscaledDeltaTime;
@@ -123,7 +152,7 @@ namespace ApexStrike
         /// <summary>抓取本地即時資料。force = false 時，資料還新鮮就不重抓。</summary>
         public void Refresh(bool force = false)
         {
-            if (Fetching) return;
+            if (Fetching || OfflineMode) return;
             if (!force && HasLiveData && Time.unscaledTime - lastFetch < RefreshSeconds) return;
             StartCoroutine(Fetch());
         }
@@ -132,54 +161,75 @@ namespace ApexStrike
         {
             Fetching = true;
             lastFetch = Time.unscaledTime;
-            if (!Config.HasKey)
-            {
-                GoOffline(NoKeyMessage);
-                scanError = NoKeyMessage;
-                Fetching = false;
-                yield break;
-            }
-            if (Application.internetReachability == NetworkReachability.NotReachable)
-            {
-                GoOffline("沒有網路連線");
-                scanError = "沒有網路連線";
-                Fetching = false;
-                yield break;
-            }
             if (!HasLiveData && Source != WeatherSource.DemoOverride) { Source = WeatherSource.Loading; Status = "連線中…"; Changed?.Invoke(); }
 
-            using (var req = UnityWebRequest.Get(Config.BuildUrl()))
+            string err = null;
+            bool ok = false;
+            if (Application.internetReachability == NetworkReachability.NotReachable) err = "沒有網路連線";
+            else
+            {
+                if (Config.HasKey)
+                {
+                    yield return Get(Config.BuildUrl());
+                    WeatherData w = default;
+                    List<WeatherData> all = null;
+                    ok = getError == null && CwaParser.TryParseAll(getText, Config.TargetLocation, out w, out all, out err);
+                    if (ok)
+                    {
+                        Scan = all;
+                        lastScan = Time.unscaledTime;
+                        scanFromCwa = true;
+                        Apply(w, "中央氣象署");
+                    }
+                    else Debug.Log("[天氣] 中央氣象署查詢失敗 (" + (getError ?? err) + ")，改用 Open-Meteo");
+                }
+                if (!ok)
+                {
+                    var home = new[] { Config.HomePlace };
+                    yield return Get(OpenMeteo.BuildUrl(OpenMeteo.DefaultUrl, home));
+                    List<WeatherData> list = null;
+                    if (getError != null) err = getError;
+                    else
+                    {
+                        ok = OpenMeteo.TryParse(getText, home, out list, out err);
+                        if (!ok) err = "資料解析失敗：" + err;
+                    }
+                    if (ok)
+                    {
+                        scanFromCwa = false;
+                        Apply(list[0], "Open-Meteo");
+                    }
+                }
+            }
+            lastFetch = Time.unscaledTime;
+            if (!ok) GoOffline(err);
+            Fetching = false;
+        }
+
+        void Apply(WeatherData w, string provider)
+        {
+            Live = w;
+            HasLiveData = true;
+            Provider = provider;
+            Debug.Log($"[天氣] {provider} 即時資料：{w.Location} {w.Temperature:0.0}°C {WeatherRules.ConditionName(w.Condition)}");
+            if (OfflineMode) return;   // 連線途中切成離線模式：資料先留著，畫面不變
+            Status = "即時資料 (" + provider + ")";
+            if (Source != WeatherSource.DemoOverride) { Source = WeatherSource.Live; Current = w; }
+            Changed?.Invoke();
+        }
+
+        // 一次 GET；結果放在 getText / getError (失敗原因)。絕不輸出網址，裡面可能有授權碼。
+        string getText, getError;
+        IEnumerator Get(string url)
+        {
+            getText = null; getError = null;
+            using (var req = UnityWebRequest.Get(url))
             {
                 req.timeout = Mathf.Clamp(Config.TimeoutSeconds, 3, 60);
                 yield return req.SendWebRequest();
-                lastFetch = Time.unscaledTime;
-
-                WeatherData w = default;
-                List<WeatherData> all = null;
-                string err = null;
-                bool ok = req.result == UnityWebRequest.Result.Success;
-                if (!ok) err = ErrorText(req);   // 注意：只記錄錯誤種類，絕不輸出含金鑰的網址
-                else ok = CwaParser.TryParseAll(req.downloadHandler.text, Config.TargetLocation, out w, out all, out err);
-
-                if (ok)
-                {
-                    Live = w;
-                    HasLiveData = true;
-                    Scan = all;
-                    lastScan = Time.unscaledTime;
-                    scanError = null;
-                    Status = err ?? ("即時資料 (" + Provider + ")");
-                    Debug.Log($"[天氣] {Provider} 即時資料：{w.Location} {w.StationName}站 {w.Temperature:0.0}°C，全台 {all.Count} 個測站");
-                    if (Source != WeatherSource.DemoOverride) { Source = WeatherSource.Live; Current = w; }
-                    Changed?.Invoke();
-                }
-                else
-                {
-                    scanError = err;
-                    GoOffline(req.result == UnityWebRequest.Result.Success ? "資料解析失敗：" + err : err);
-                }
+                if (req.result == UnityWebRequest.Result.Success) getText = req.downloadHandler.text;
+                else getError = ErrorText(req);
             }
-            Fetching = false;
         }
 
         static string ErrorText(UnityWebRequest req)
@@ -193,6 +243,7 @@ namespace ApexStrike
 
         void GoOffline(string why)
         {
+            if (OfflineMode) return;
             if (HasLiveData)
             {
                 // 之前抓到過真實資料：沿用上次資料，只更新狀態文字
@@ -200,8 +251,7 @@ namespace ApexStrike
             }
             else
             {
-                var d = WeatherData.ComfortDefault;
-                d.Location = Config.HomePlace.Display;
+                var d = OfflineWeather();
                 Live = d;
                 Status = why;
                 if (Source != WeatherSource.DemoOverride) { Source = WeatherSource.Offline; Current = d; }
@@ -213,15 +263,34 @@ namespace ApexStrike
         // ------------------------------------------------------------ 全台即時天氣 (展示切換用)
         bool ScanFresh => Scan != null && Scan.Count > 0 && Time.unscaledTime - lastScan < RefreshSeconds;
 
-        /// <summary>全台測站資料和本地天氣是同一次請求；過期了就重抓一次。</summary>
+        /// <summary>
+        /// 準備全台即時天氣。氣象署：和本地天氣是同一次請求，過期就重抓；
+        /// Open-Meteo：需要時才查全台代表地點 (平常只查本地，節省免費額度)。
+        /// </summary>
         IEnumerator EnsureScan()
         {
-            if (ScanFresh) yield break;
-            if (!Fetching) StartCoroutine(Fetch());
+            if (OfflineMode || ScanFresh) yield break;
+            if (Scanning) { while (Scanning) yield return null; yield break; }
             Scanning = true;
-            while (Fetching) yield return null;
+            scanError = null;
+            while (Fetching) yield return null;   // 等進行中的請求 (兩者共用 Get 的結果欄位)
+            if (!ScanFresh && scanFromCwa) yield return Fetch();
+            if (!ScanFresh)
+            {
+                Fetching = true;
+                var places = TaiwanPlaces.All;
+                yield return Get(OpenMeteo.BuildUrl(OpenMeteo.DefaultUrl, places));
+                Fetching = false;
+                if (getError != null) scanError = getError;
+                else if (OpenMeteo.TryParse(getText, places, out var list, out var err))
+                {
+                    Scan = list;
+                    lastScan = Time.unscaledTime;
+                }
+                else scanError = "資料解析失敗：" + err;
+            }
+            if (!ScanFresh) Debug.Log("[天氣] 全台即時天氣查詢失敗：" + scanError);
             Scanning = false;
-            if (!ScanFresh && scanError != null) Debug.Log("[天氣] 全台即時天氣查詢失敗：" + scanError);
         }
 
         /// <summary>展示切換：找一個現在真的是這種天氣的台灣地點 (F1 晴天 / F2 雨天 / F3 高溫 / F4 寒流 / F6 強風)。</summary>
@@ -233,6 +302,13 @@ namespace ApexStrike
 
         IEnumerator DemoRoutine(DemoKind kind, int serial)
         {
+            if (OfflineMode)
+            {
+                ApplySimulated(kind);
+                cycleIdx = (int)kind + 1;
+                Notice?.Invoke("離線模式：" + RealWeatherPicker.KindName(kind) + " (模擬天氣)");
+                yield break;
+            }
             if (!ScanFresh) Notice?.Invoke("正在搜尋全台" + RealWeatherPicker.KindName(kind) + "的地點…");
             yield return EnsureScan();
             if (serial != demoSerial) yield break;   // 期間又按了別的天氣，以最後一次為準
@@ -286,9 +362,9 @@ namespace ApexStrike
                 // 從目前的天氣接著輪：本地即時 → 晴天 → 雨天 → 高溫 → 寒流 → 強風 → 本地即時…
                 cycleIdx = Source == WeatherSource.DemoOverride ? cycleIdx : 0;
                 cycleT = 0f;
-                if (announce) Notice?.Invoke($"自動輪播開啟：每 {CycleSeconds} 秒換一種全台真實天氣");
+                if (announce) Notice?.Invoke($"自動輪播開啟：每 {CycleSeconds} 秒換一種" + (OfflineMode ? "模擬天氣" : "全台真實天氣"));
             }
-            else if (announce) Notice?.Invoke("自動輪播關閉 (維持目前天氣，F5 回到本地即時天氣)");
+            else if (announce) Notice?.Invoke("自動輪播關閉 (維持目前天氣，F5 回到本地天氣)");
             Changed?.Invoke();
         }
 
@@ -299,14 +375,14 @@ namespace ApexStrike
             cycleBusy = true;
             yield return EnsureScan();
             if (!AutoCycle) { cycleBusy = false; yield break; }
-            bool online = Scan != null && Scan.Count > 0;
+            bool online = !OfflineMode && Scan != null && Scan.Count > 0;
             for (int tries = 0; tries < CycleSlots; tries++)
             {
                 cycleIdx = (cycleIdx + 1) % CycleSlots;
                 if (cycleIdx == 0)
                 {
                     ShowLive();
-                    Notice?.Invoke("自動輪播：" + Live.Location + " 即時天氣");
+                    Notice?.Invoke("自動輪播：" + HomeLabel);
                     break;
                 }
                 var kind = (DemoKind)(cycleIdx - 1);
@@ -336,9 +412,21 @@ namespace ApexStrike
             Changed?.Invoke();
         }
 
+        /// <summary>「本地天氣」的說法，依模式不同。</summary>
+        public string HomeLabel => OfflineMode ? "離線天氣 (舒適晴天)" : Live.Location + " 即時天氣";
+
         void ShowLive()
         {
             OverrideName = null;
+            if (OfflineMode)
+            {
+                Current = OfflineWeather();
+                Source = WeatherSource.Offline;
+                Status = "已切換成離線模式，不會連線";
+                Changed?.Invoke();
+                return;
+            }
+            if (HasLiveData) Status = "即時資料 (" + Provider + ")";
             Current = Live;
             Source = HasLiveData ? WeatherSource.Live : (Fetching ? WeatherSource.Loading : WeatherSource.Offline);
             Changed?.Invoke();
@@ -363,7 +451,7 @@ namespace ApexStrike
                 {
                     case WeatherSource.Live: return "[LIVE API]";
                     case WeatherSource.DemoOverride: return "[DEMO OVERRIDE]";
-                    case WeatherSource.Offline: return "[離線預設模式]";
+                    case WeatherSource.Offline: return OfflineMode ? "[離線模式]" : "[離線預設模式]";
                 }
                 return "[連線中…]";
             }

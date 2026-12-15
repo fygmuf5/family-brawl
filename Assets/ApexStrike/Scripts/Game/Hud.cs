@@ -364,7 +364,7 @@ namespace ApexStrike
             if (pw < 300f) return;
             float px = W * 0.5f + 300f + (W * 0.5f - 300f - pw) * 0.5f, py = 372f;
             var tags = tw.Tags;
-            float ph = 268f + tags.Count * 38f;
+            float ph = 296f + tags.Count * 38f;
             Box(new Rect(px, py, pw, ph), new Color(0.02f, 0.03f, 0.06f, 0.78f));
             Box(new Rect(px, py, pw, 6), SourceColor(wm.Source));
             Text(new Rect(px + 20, py + 14, pw - 40, 36), "今日天氣", 28, Gold, TextAnchor.MiddleLeft, 1.5f);
@@ -387,7 +387,8 @@ namespace ApexStrike
             Text(new Rect(px + 140, y, pw - 160, 32), loc, 24, Color.white, TextAnchor.MiddleLeft, 1f);
             Text(new Rect(px + 140, y + 30, pw - 160, 52), $"{w.Temperature:0.0}°C　{WeatherRules.ConditionName(w.Condition)}", 42, Color.white, TextAnchor.MiddleLeft, 2f);
             Text(new Rect(px + 140, y + 80, pw - 160, 28), $"濕度 {w.Humidity:0}%　風速 {w.WindSpeed:0.0} km/h", 21, new Color(0.8f, 0.9f, 1f), TextAnchor.MiddleLeft, 1f);
-            y += 122;
+            Text(new Rect(px + 20, y + 112, pw - 40, 26), wm.Status, 18, new Color(0.7f, 0.75f, 0.85f), TextAnchor.MiddleLeft, 1f);
+            y += 150;
             Text(new Rect(px + 20, y, pw - 40, 32), "場地效果：" + tw.EffectName, 24, Gold, TextAnchor.MiddleLeft, 1.5f);
             y += 38;
             foreach (var t in tags)

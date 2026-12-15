@@ -184,6 +184,73 @@ namespace ApexStrike.Tests
             Assert.IsFalse(CwaParser.TryParseAll(@"{""success"":""false""}", "", out _, out _, out _));
         }
 
+        // ------------------------------------------------------------ 沒有授權碼時的即時天氣 (Open-Meteo)
+        const string OmArray = @"[
+            {""latitude"":24.99,""longitude"":121.29,""elevation"":120.0,
+             ""current"":{""time"":""2026-12-08T18:15"",""interval"":900,""temperature_2m"":24.7,""relative_humidity_2m"":89,
+                          ""precipitation"":0.10,""weather_code"":51,""cloud_cover"":78,""wind_speed_10m"":4.4,""wind_direction_10m"":19}},
+            {""latitude"":24.14,""longitude"":121.27,""elevation"":3320.0,""location_id"":1,
+             ""current"":{""time"":""2026-12-08T18:15"",""interval"":900,""temperature_2m"":5.2,""relative_humidity_2m"":82,
+                          ""precipitation"":0.00,""weather_code"":0,""cloud_cover"":11,""wind_speed_10m"":0.7,""wind_direction_10m"":180}},
+            {""latitude"":22.03,""longitude"":121.51,""elevation"":338.0,""location_id"":2,
+             ""current"":{""time"":""2026-12-08T18:15"",""interval"":900,""temperature_2m"":25.3,""relative_humidity_2m"":62,
+                          ""precipitation"":0.00,""weather_code"":1,""cloud_cover"":21,""wind_speed_10m"":38.4,""wind_direction_10m"":45}}]";
+
+        static TaiwanPlace[] Three => new[]
+        {
+            new TaiwanPlace("桃園市龜山區", "", 24.9925f, 121.3381f),
+            new TaiwanPlace("南投縣仁愛鄉", "合歡山", 24.144f, 121.272f),
+            new TaiwanPlace("臺東縣蘭嶼鄉", "蘭嶼", 22.045f, 121.548f),
+        };
+
+        [Test]
+        public void OpenMeteoParsesMultiAndSingleLocation()
+        {
+            Assert.IsTrue(OpenMeteo.TryParse(OmArray, Three, out var list, out var err), err);
+            Assert.AreEqual(3, list.Count);
+            Assert.AreEqual("桃園市龜山區", list[0].Location);
+            Assert.AreEqual(24.7f, list[0].Temperature, 1e-4f);
+            Assert.AreEqual(89f, list[0].Humidity, 1e-4f);
+            Assert.AreEqual(WeatherCondition.Rain, list[0].Condition, "WMO 51 毛毛雨 = 下雨");
+            Assert.AreEqual("12/08 18:15", list[0].LastUpdatedTime);
+            Assert.IsTrue(list[0].Real, "Open-Meteo 資料標記為真實資料");
+            Assert.AreEqual("南投縣仁愛鄉 (合歡山)", list[1].Location);
+            Assert.AreEqual(WeatherCondition.ColdWave, list[1].Condition, "高山 5°C = 寒流");
+            Assert.AreEqual(38.4f, list[2].WindSpeed, 1e-4f, "風速單位直接是 km/h");
+
+            // 只查一個地點時回傳單一物件
+            string single = OmArray.Substring(OmArray.IndexOf('{'), OmArray.IndexOf("}},") + 2 - OmArray.IndexOf('{'));
+            Assert.IsTrue(OpenMeteo.TryParse(single, new[] { Three[0] }, out var one, out err), err);
+            Assert.AreEqual(1, one.Count);
+            Assert.AreEqual(24.7f, one[0].Temperature, 1e-4f);
+
+            Assert.IsFalse(OpenMeteo.TryParse(@"{""error"":true,""reason"":""Latitude must be in range""}", Three, out _, out err));
+            StringAssert.Contains("Latitude", err);
+            Assert.IsFalse(OpenMeteo.TryParse("<html>502</html>", Three, out _, out _));
+
+            string url = OpenMeteo.BuildUrl(OpenMeteo.DefaultUrl, Three);
+            StringAssert.Contains("latitude=24.9925,24.144,22.045", url);
+            StringAssert.Contains("longitude=121.3381,121.272,121.548", url);
+            StringAssert.DoesNotContain("Authorization", url, "Open-Meteo 不需要金鑰");
+        }
+
+        [Test]
+        public void WmoCodesMapToConditions()
+        {
+            Assert.AreEqual(WeatherCondition.Clear, OpenMeteo.FromWmo(0, 22f, 0f));
+            Assert.AreEqual(WeatherCondition.Cloudy, OpenMeteo.FromWmo(3, 22f, 0f));
+            Assert.AreEqual(WeatherCondition.Cloudy, OpenMeteo.FromWmo(45, 22f, 0f), "霧");
+            Assert.AreEqual(WeatherCondition.Rain, OpenMeteo.FromWmo(61, 22f, 0.3f));
+            Assert.AreEqual(WeatherCondition.Rain, OpenMeteo.FromWmo(80, 22f, 0.5f), "陣雨");
+            Assert.AreEqual(WeatherCondition.HeavyRain, OpenMeteo.FromWmo(65, 22f, 1f));
+            Assert.AreEqual(WeatherCondition.HeavyRain, OpenMeteo.FromWmo(95, 22f, 0f), "雷雨");
+            Assert.AreEqual(WeatherCondition.HeavyRain, OpenMeteo.FromWmo(61, 22f, 3f), "15 分鐘 3 mm = 大雨");
+            Assert.AreEqual(WeatherCondition.HeatWave, OpenMeteo.FromWmo(1, 33f, 0f));
+            Assert.AreEqual(WeatherCondition.ColdWave, OpenMeteo.FromWmo(2, 9f, 0f));
+            Assert.AreEqual(WeatherCondition.ColdWave, OpenMeteo.FromWmo(73, -2f, 0.4f), "下雪算寒流");
+            Assert.AreEqual(WeatherCondition.Rain, OpenMeteo.FromWmo(61, 12f, 0.4f), "冷雨仍是下雨 (分類時會同時有 寒流 + 潮濕)");
+        }
+
         static WeatherData Place(string loc, float t, float hum, float wind, WeatherCondition c, float rain = 0f) =>
             new WeatherData { Location = loc, Temperature = t, Humidity = hum, WindSpeed = wind, Condition = c, Precipitation = rain, Real = true };
 

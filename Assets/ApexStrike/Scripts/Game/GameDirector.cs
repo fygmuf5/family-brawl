@@ -658,6 +658,12 @@ namespace ApexStrike
             if (n == 0) return;
             if (up) { menuIndex = (menuIndex + n - 1) % n; audioMgr.Play(Sfx.UiMove, 0.6f, 0); }
             if (down) { menuIndex = (menuIndex + 1) % n; audioMgr.Play(Sfx.UiMove, 0.6f, 0); }
+            // 「天氣來源」也可以用左右鍵切換
+            if (Pressed(kb, Key.A, Key.D, Key.LeftArrow, Key.RightArrow) && menuIndex < n && MenuItems()[menuIndex] == WeatherItem)
+            {
+                audioMgr.Play(Sfx.UiMove, 0.6f, 0);
+                ToggleWeatherSource();
+            }
             bool resultScreen = screen == UiScreen.StageClear || screen == UiScreen.GameOver || screen == UiScreen.Result;
             if (resultScreen && screenTimer < 1.0f) return;   // 避免連打攻擊鍵誤觸
             if (ok || okAlt) MenuConfirm();
@@ -685,7 +691,7 @@ namespace ApexStrike
             {
                 weather.ClearOverride();
                 audioMgr.Play(Sfx.UiOk, 0.8f, 0);
-                hud.Toast("回到 " + weather.Live.Location + " 即時天氣", 3.2f);
+                hud.Toast("回到 " + weather.HomeLabel, 3.2f);
             }
         }
 
@@ -695,12 +701,22 @@ namespace ApexStrike
             weather.RequestDemo(kind);
         }
 
+        string WeatherItem => "天氣來源：◀ " + (weather != null && weather.OfflineMode ? "離線" : "即時天氣") + " ▶";
+
+        /// <summary>選單「天氣來源」：即時天氣 ⇄ 離線 (不連線、固定舒適晴天)。</summary>
+        void ToggleWeatherSource()
+        {
+            if (weather == null) return;
+            weather.SetOfflineMode(!weather.OfflineMode);
+            hud.Toast(weather.OfflineMode ? "離線模式：不連線，固定舒適晴天 (F1~F6 可切換模擬天氣)" : "即時天氣：使用現在的真實天氣", 3.2f);
+        }
+
         public string[] MenuItems()
         {
             switch (screen)
             {
-                case UiScreen.Title: return new[] { "教學模式 (新手推薦)", "單人挑戰 (對戰電腦連勝)", "雙人對戰 (同機)", "訓練模式", "操作說明", "畫面設定", "離開遊戲" };
-                case UiScreen.Paused: return new[] { "繼續", "重新開始", "操作說明", "畫面設定", "回主選單" };
+                case UiScreen.Title: return new[] { "教學模式 (新手推薦)", "單人挑戰 (對戰電腦連勝)", "雙人對戰 (同機)", "訓練模式", "操作說明", WeatherItem, "畫面設定", "離開遊戲" };
+                case UiScreen.Paused: return new[] { "繼續", "重新開始", "操作說明", WeatherItem, "畫面設定", "回主選單" };
                 case UiScreen.Display:
                     return new[]
                     {
@@ -797,8 +813,9 @@ namespace ApexStrike
                         case 2: OpenCharSelect(GameMode.Versus); break;
                         case 3: OpenCharSelect(GameMode.Training); break;
                         case 4: OpenGuide(UiScreen.Title, 0); break;
-                        case 5: OpenDisplay(UiScreen.Title); break;
-                        case 6:
+                        case 5: ToggleWeatherSource(); break;
+                        case 6: OpenDisplay(UiScreen.Title); break;
+                        case 7:
 #if UNITY_EDITOR
                             UnityEditor.EditorApplication.isPlaying = false;
 #else
@@ -813,8 +830,9 @@ namespace ApexStrike
                         case 0: screen = UiScreen.InGame; break;
                         case 1: StartMode(mode); break;
                         case 2: OpenGuide(UiScreen.Paused, Guide.PageOf(sim.Chars[0])); break;   // 對戰中：直接打開自己角色的分頁
-                        case 3: OpenDisplay(UiScreen.Paused); break;
-                        case 4: GoTitle(); break;
+                        case 3: ToggleWeatherSource(); break;
+                        case 4: OpenDisplay(UiScreen.Paused); break;
+                        case 5: GoTitle(); break;
                     }
                     break;
                 case UiScreen.Display:

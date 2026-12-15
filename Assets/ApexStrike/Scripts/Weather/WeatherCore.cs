@@ -230,11 +230,11 @@ namespace ApexStrike
     /// <summary>
     /// 氣象 API 設定 (存成 JSON 設定檔，不寫死在程式碼中)。
     /// 實際檔案：Assets/StreamingAssets/WeatherAPIConfig.json (已加入 .gitignore，不會被提交)。
-    /// 天氣資料一律來自中央氣象署 Open Data「自動氣象站 O-A0001-001」，需要授權碼：
+    /// 有中央氣象署授權碼時用 Open Data「自動氣象站 O-A0001-001」；授權碼讀取順序：
     ///   1. 環境變數 CWA_API_KEY (優先，授權碼不必寫進任何檔案)
     ///   2. 設定檔的 ApiKey 欄位 (打包後是 {遊戲}_Data/StreamingAssets/WeatherAPIConfig.json)
-    /// 都沒有 → 離線預設模式，HUD 會提示需要授權碼。
-    /// 本地天氣、展示切換 (F1~F6) 與自動輪播共用同一次請求 (全台所有測站)。
+    /// 都沒有 (或氣象署連線失敗) → 自動改用免金鑰的 Open-Meteo，一樣是即時天氣。
+    /// 不要把授權碼放進要分享的打包檔：設定檔是純文字，任何人都看得到。
     /// </summary>
     [Serializable]
     public class WeatherAPIConfig
