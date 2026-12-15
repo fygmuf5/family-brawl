@@ -1,0 +1,48 @@
+# Unity 自動產生的資料夾
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Bb]uild/
+/[Bb]uilds/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/[Mm]emoryCaptures/
+/[Rr]ecordings/
+
+# IDE / 專案檔 (由 Unity 自動產生)
+.vs/
+.idea/
+*.csproj
+*.sln
+*.slnx
+*.suo
+*.user
+*.userprefs
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+
+# 打包產物
+*.apk
+*.aab
+*.unitypackage
+crashlytics-buildid.txt
+
+# 系統檔
+.DS_Store
+Thumbs.db
+
+# 數位孿生：氣象 Open Data API 設定檔 (含 API 金鑰，絕對不可提交)
+# 範本請參考專案根目錄的 WeatherAPIConfig.example.json
+/[Aa]ssets/StreamingAssets/WeatherAPIConfig.json
+/[Aa]ssets/StreamingAssets/WeatherAPIConfig.json.meta
+
+# Blender 自動備份檔
+*.blend1
+
+# 編輯器預覽截圖 (APEX STRIKE/輸出全部場景與道具截圖)
+/Preview_Shots/

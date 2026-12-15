@@ -1,0 +1,12 @@
+{
+    "ConfigVersion": 2,
+    "ApiEndpointUrl": "https://opendata.cwa.gov.tw/api/v1/rest/datastore/O-A0001-001",
+    "ApiKey": "YOUR_OPEN_DATA_API_KEY",
+    "TargetLocation": "桃園市龜山區",
+    "Latitude": 0.0,
+    "Longitude": 0.0,
+    "TimeoutSeconds": 10,
+    "RefreshMinutes": 10,
+    "AutoCycleSeconds": 30,
+    "AutoCycleOnStart": false
+}
