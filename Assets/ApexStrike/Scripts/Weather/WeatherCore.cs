@@ -231,8 +231,9 @@ namespace ApexStrike
     /// 氣象 API 設定 (存成 JSON 設定檔，不寫死在程式碼中)。
     /// 實際檔案：Assets/StreamingAssets/WeatherAPIConfig.json (已加入 .gitignore，不會被提交)。
     /// 有中央氣象署授權碼時用 Open Data「自動氣象站 O-A0001-001」；授權碼讀取順序：
-    ///   1. 環境變數 CWA_API_KEY (優先，授權碼不必寫進任何檔案)
-    ///   2. 設定檔的 ApiKey 欄位 (打包後是 {遊戲}_Data/StreamingAssets/WeatherAPIConfig.json)
+    ///   1. 玩家在遊戲裡輸入的 (選單「天氣設定」，加密存在自己的電腦)
+    ///   2. 環境變數 CWA_API_KEY
+    ///   3. 設定檔的 ApiKey 欄位 (打包後是 {遊戲}_Data/StreamingAssets/WeatherAPIConfig.json)
     /// 都沒有 (或氣象署連線失敗) → 自動改用免金鑰的 Open-Meteo，一樣是即時天氣。
     /// 不要把授權碼放進要分享的打包檔：設定檔是純文字，任何人都看得到。
     /// </summary>
@@ -278,13 +279,29 @@ namespace ApexStrike
         /// <summary>環境變數裡的授權碼 (測試時可以替換)。不會被序列化，也就不會寫回設定檔。</summary>
         [NonSerialized] public Func<string> EnvKey = () => Environment.GetEnvironmentVariable(KeyEnvVar);
 
+        /// <summary>玩家在遊戲裡輸入的授權碼。不會被序列化，也就不會寫進設定檔。</summary>
+        [NonSerialized] public string PlayerKey;
+
+        /// <summary>整理貼上的文字：裡面有完整授權碼就只取那一段，否則去掉空白、引號等不可能出現的字元。</summary>
+        public static string CleanKey(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return "";
+            var m = System.Text.RegularExpressions.Regex.Match(raw, "CWA-[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}");
+            if (m.Success) return m.Value;
+            var sb = new StringBuilder();
+            foreach (char c in raw)
+                if (sb.Length < 64 && (c == '-' || (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))) sb.Append(c);
+            return sb.ToString();
+        }
+
         static bool Valid(string k) => !string.IsNullOrWhiteSpace(k) && k.Trim() != KeyPlaceholder && k.Trim() != "API_KEY_PLACEHOLDER";
 
-        /// <summary>實際使用的授權碼：環境變數優先，其次設定檔；都沒有回傳 null。</summary>
+        /// <summary>實際使用的授權碼：遊戲內輸入 → 環境變數 → 設定檔；都沒有回傳 null。</summary>
         public string EffectiveKey
         {
             get
             {
+                if (Valid(PlayerKey)) return PlayerKey.Trim();
                 string env = null;
                 try { env = EnvKey?.Invoke(); } catch (Exception) { }
                 if (Valid(env)) return env.Trim();
@@ -299,6 +316,7 @@ namespace ApexStrike
         {
             get
             {
+                if (Valid(PlayerKey)) return "遊戲內輸入";
                 string env = null;
                 try { env = EnvKey?.Invoke(); } catch (Exception) { }
                 return Valid(env) ? "環境變數 " + KeyEnvVar : Valid(ApiKey) ? "設定檔" : "未設定";

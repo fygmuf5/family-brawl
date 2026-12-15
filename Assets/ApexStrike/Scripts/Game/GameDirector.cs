@@ -5,7 +5,7 @@ using UnityEngine.InputSystem;
 namespace ApexStrike
 {
     public enum GameMode { Attract, VsCpu, Versus, Training, Tutorial }
-    public enum UiScreen { Title, Controls, InGame, Paused, StageClear, GameOver, Result, CharSelect, Display }
+    public enum UiScreen { Title, Controls, InGame, Paused, StageClear, GameOver, Result, CharSelect, Display, Weather, WeatherKey }
 
     /// <summary>
     /// 遊戲總管：60 FPS 固定時間步長迴圈、模式流程 (單人連勝挑戰 / 雙人 / 訓練 / 展示)、事件分派給特效/音效/HUD。
@@ -28,6 +28,7 @@ namespace ApexStrike
         public UiScreen screen = UiScreen.Title;
         UiScreen controlsReturn = UiScreen.Title;
         UiScreen displayReturn = UiScreen.Title;
+        UiScreen weatherReturn = UiScreen.Title;
         public int ladderStage = 1;
         public int bestStreak;
         public bool showFrameData;
@@ -604,6 +605,7 @@ namespace ApexStrike
                 hud.Toast("畫面：" + DisplaySettings.Describe() + "　(Alt+Enter 切換)");
                 return;
             }
+            if (screen == UiScreen.WeatherKey) { HandleKeyEntry(kb); return; }   // 打字中：其他快捷鍵都不作用
             HandleWeatherKeys(kb);
             if (Pressed(kb, Key.F7) && kb.shiftKey.isPressed) dbg.show = !dbg.show;   // 開發用：判定框 (Shift+F7)
             if (Pressed(kb, Key.F9))
@@ -647,6 +649,9 @@ namespace ApexStrike
                     return;
                 case UiScreen.Paused:
                     if (startBtn) { screen = UiScreen.InGame; return; }
+                    break;
+                case UiScreen.Weather:
+                    if (back) { CloseWeather(); return; }
                     break;
                 case UiScreen.Display:
                     if (back) { CloseDisplay(); return; }
@@ -715,8 +720,12 @@ namespace ApexStrike
         {
             switch (screen)
             {
-                case UiScreen.Title: return new[] { "教學模式 (新手推薦)", "單人挑戰 (對戰電腦連勝)", "雙人對戰 (同機)", "訓練模式", "操作說明", WeatherItem, "畫面設定", "離開遊戲" };
-                case UiScreen.Paused: return new[] { "繼續", "重新開始", "操作說明", WeatherItem, "畫面設定", "回主選單" };
+                case UiScreen.Title: return new[] { "教學模式 (新手推薦)", "單人挑戰 (對戰電腦連勝)", "雙人對戰 (同機)", "訓練模式", "操作說明", "天氣設定", "畫面設定", "離開遊戲" };
+                case UiScreen.Paused: return new[] { "繼續", "重新開始", "操作說明", "天氣設定", "畫面設定", "回主選單" };
+                case UiScreen.Weather:
+                    return new[] { WeatherItem, "氣象署授權碼：" + (weather.Config.HasKey ? "已設定 (" + weather.Config.KeySource + ")" : "未設定，按這裡輸入"), "清除遊戲內輸入的授權碼", "返回" };
+                case UiScreen.WeatherKey:
+                    return new[] { "貼上 (Ctrl+V)", weather.Verifying ? "驗證中…" : "驗證並使用", "全部清除 (Delete)", "返回 (Esc)" };
                 case UiScreen.Display:
                     return new[]
                     {
@@ -731,6 +740,93 @@ namespace ApexStrike
                 case UiScreen.Result: return new[] { "再戰一場", "重新選角", "回主選單" };
             }
             return System.Array.Empty<string>();
+        }
+
+        // ------------------------------------------------------------ 天氣設定
+        void OpenWeather(UiScreen from)
+        {
+            weatherReturn = from;
+            screen = UiScreen.Weather;
+            menuIndex = 0;
+        }
+
+        void CloseWeather()
+        {
+            audioMgr.Play(Sfx.UiMove);
+            screen = weatherReturn;
+            menuIndex = System.Array.IndexOf(MenuItems(), "天氣設定");
+        }
+
+        // 輸入授權碼：畫面只顯示遮罩，離開就清掉，不寫進 Log
+        string keyEntry = "";
+        public string keyMessage = "";
+        public int KeyLength => keyEntry.Length;
+        Keyboard typingKb;
+
+        void OpenKeyEntry()
+        {
+            keyEntry = ""; keyMessage = "";
+            screen = UiScreen.WeatherKey;
+            menuIndex = 0;
+            typingKb = Keyboard.current;
+            if (typingKb != null) typingKb.onTextInput += OnKeyChar;
+        }
+
+        void CloseKeyEntry()
+        {
+            if (typingKb != null) typingKb.onTextInput -= OnKeyChar;
+            typingKb = null;
+            keyEntry = ""; keyMessage = "";
+            screen = UiScreen.Weather;
+            menuIndex = 1;
+        }
+
+        void OnKeyChar(char c)
+        {
+            if (screen != UiScreen.WeatherKey || weather.Verifying || char.IsControl(c)) return;
+            string s = WeatherAPIConfig.CleanKey(c.ToString());
+            if (s.Length == 0 || keyEntry.Length >= 64) return;
+            keyEntry += s; keyMessage = ""; menuIndex = 1;
+        }
+
+        void PasteKey() => SetKeyText(GUIUtility.systemCopyBuffer);
+
+        void SetKeyText(string raw)
+        {
+            if (weather.Verifying) return;
+            string s = WeatherAPIConfig.CleanKey(raw);
+            if (s.Length == 0) { keyMessage = "剪貼簿裡沒有授權碼，請先複製再貼上"; return; }
+            keyEntry = s; keyMessage = ""; menuIndex = 1;
+        }
+
+        void SubmitKey()
+        {
+            if (weather.Verifying) return;
+            keyMessage = "正在向中央氣象署驗證…";
+            weather.UseKey(keyEntry, (ok, msg) =>
+            {
+                if (ok)
+                {
+                    if (screen == UiScreen.WeatherKey) CloseKeyEntry();
+                    hud.Toast(msg, 4f);
+                }
+                else if (screen == UiScreen.WeatherKey) keyMessage = msg;
+                else hud.Toast(msg, 4f);
+            });
+        }
+
+        void HandleKeyEntry(Keyboard kb)
+        {
+            if (kb == null) return;
+            if (Pressed(kb, Key.Escape)) { audioMgr.Play(Sfx.UiMove); CloseKeyEntry(); return; }
+            if (kb.ctrlKey.isPressed && Pressed(kb, Key.V)) { PasteKey(); return; }
+            if (weather.Verifying) return;
+            if (Pressed(kb, Key.Delete)) { keyEntry = ""; keyMessage = ""; menuIndex = 0; }
+            if (Pressed(kb, Key.Backspace) && keyEntry.Length > 0) { keyEntry = keyEntry.Substring(0, keyEntry.Length - 1); keyMessage = ""; }
+            int n = MenuItems().Length;
+            if (Pressed(kb, Key.UpArrow)) { menuIndex = (menuIndex + n - 1) % n; audioMgr.Play(Sfx.UiMove, 0.6f, 0); }
+            if (Pressed(kb, Key.DownArrow)) { menuIndex = (menuIndex + 1) % n; audioMgr.Play(Sfx.UiMove, 0.6f, 0); }
+            if (Pressed(kb, Key.Enter, Key.NumpadEnter)) MenuConfirm();
         }
 
         // ------------------------------------------------------------ 畫面設定
@@ -813,7 +909,7 @@ namespace ApexStrike
                         case 2: OpenCharSelect(GameMode.Versus); break;
                         case 3: OpenCharSelect(GameMode.Training); break;
                         case 4: OpenGuide(UiScreen.Title, 0); break;
-                        case 5: ToggleWeatherSource(); break;
+                        case 5: OpenWeather(UiScreen.Title); break;
                         case 6: OpenDisplay(UiScreen.Title); break;
                         case 7:
 #if UNITY_EDITOR
@@ -830,9 +926,31 @@ namespace ApexStrike
                         case 0: screen = UiScreen.InGame; break;
                         case 1: StartMode(mode); break;
                         case 2: OpenGuide(UiScreen.Paused, Guide.PageOf(sim.Chars[0])); break;   // 對戰中：直接打開自己角色的分頁
-                        case 3: ToggleWeatherSource(); break;
+                        case 3: OpenWeather(UiScreen.Paused); break;
                         case 4: OpenDisplay(UiScreen.Paused); break;
                         case 5: GoTitle(); break;
+                    }
+                    break;
+                case UiScreen.Weather:
+                    switch (menuIndex)
+                    {
+                        case 0: ToggleWeatherSource(); break;
+                        case 1: OpenKeyEntry(); break;
+                        case 2:
+                            if (string.IsNullOrEmpty(weather.Config.PlayerKey)) { hud.Toast("目前沒有在遊戲內輸入授權碼"); break; }
+                            weather.ClearKey();
+                            hud.Toast("已清除這台電腦上的授權碼", 3.2f);
+                            break;
+                        case 3: CloseWeather(); break;
+                    }
+                    break;
+                case UiScreen.WeatherKey:
+                    switch (menuIndex)
+                    {
+                        case 0: PasteKey(); break;
+                        case 1: SubmitKey(); break;
+                        case 2: keyEntry = ""; keyMessage = ""; menuIndex = 0; break;
+                        case 3: CloseKeyEntry(); break;
                     }
                     break;
                 case UiScreen.Display:

@@ -135,6 +135,28 @@ namespace ApexStrike
                     DrawMenuOverlay(g.sim.M.matchWinner == 0 ? "1P 獲勝！" : "2P 獲勝！", $"{g.names[0]}  {g.sim.F[0].roundWins} - {g.sim.F[1].roundWins}  {g.names[1]}");
                     break;
                 case UiScreen.CharSelect: DrawCharSelect(); break;
+                case UiScreen.Weather:
+                    {
+                        var wm = g.weather; var w = wm.Current;
+                        string st2 = string.IsNullOrEmpty(w.StationName) ? "" : $" ({w.StationName}站)";
+                        DrawMenuOverlay("天氣設定", $"{w.Location}{st2}　{w.Temperature:0.0}°C　{WeatherRules.ConditionName(w.Condition)}\n{wm.Status}");
+                        Text(new Rect(0, 750, W, 70), "不用授權碼也有即時天氣 (Open-Meteo)。輸入自己的授權碼後，改用中央氣象署測站資料。\n授權碼可以到 opendata.cwa.gov.tw 免費申請，會加密存在這台電腦。", 22, new Color(0.85f, 0.88f, 0.95f), TextAnchor.UpperCenter, 1.5f);
+                        Text(new Rect(0, H - 70, W, 36), "W S 選擇　Enter / U 確定　Esc 返回", 22, new Color(1, 1, 1, 0.7f), TextAnchor.MiddleCenter, 1.5f);
+                        break;
+                    }
+                case UiScreen.WeatherKey:
+                    DrawMenuOverlay("輸入氣象署授權碼", null);
+                    {
+                        var box = new Rect(W * 0.5f - 420f, 385f, 840f, 64f);
+                        Box(box, new Color(0, 0, 0, 0.75f));
+                        Box(new Rect(box.x, box.yMax - 4, box.width, 4), Gold);
+                        int len = g.KeyLength;
+                        Text(box, len == 0 ? "複製授權碼後按「貼上」，也可以直接打字" : new string('●', Mathf.Min(len, 40)) + $"　{len} 字", len == 0 ? 24 : 20,
+                             len == 0 ? new Color(1, 1, 1, 0.5f) : Color.white, TextAnchor.MiddleCenter, 1f);
+                    }
+                    Text(new Rect(0, 750, W, 40), g.keyMessage, 28, new Color(1f, 0.85f, 0.4f), TextAnchor.MiddleCenter, 2f);
+                    Text(new Rect(0, H - 70, W, 36), "↑ ↓ 選擇　Enter 確定　Esc 返回　(畫面不會顯示授權碼內容)", 22, new Color(1, 1, 1, 0.7f), TextAnchor.MiddleCenter, 1.5f);
+                    break;
                 case UiScreen.Display:
                     DrawMenuOverlay("畫面設定", "A D 或 ← → 切換選項，選好後按「套用」\n隨時可以按 Alt+Enter 切換視窗 / 全螢幕");
                     Text(new Rect(0, H - 70, W, 36), "W S 選擇　Enter / U 確定　Esc 返回", 22, new Color(1, 1, 1, 0.7f), TextAnchor.MiddleCenter, 1.5f);

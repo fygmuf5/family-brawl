@@ -34,6 +34,7 @@ namespace ApexStrike
         public string ConfigPath { get; private set; }
         /// <summary>目前資料的來源 (中央氣象署 / Open-Meteo)。</summary>
         public string Provider { get; private set; } = "";
+        string scanProvider = "";   // 全台資料 (展示切換用) 的來源
         bool scanFromCwa;   // 上次成功的來源是氣象署 → 全台資料和本地天氣是同一次請求
 
         // ------------------------------------------------------------ 離線模式
@@ -67,6 +68,7 @@ namespace ApexStrike
         {
             LoadConfig();
             OfflineMode = PlayerPrefs.GetInt(OfflineKey, 0) == 1;
+            Config.PlayerKey = LocalSecret.Load(PlayerKeyPref);
             Live = Current = OfflineWeather();
             if (OfflineMode) ShowLive();
         }
@@ -76,6 +78,78 @@ namespace ApexStrike
             var d = WeatherData.ComfortDefault;
             d.Location = Config.HomePlace.Display;
             return d;
+        }
+
+        // ------------------------------------------------------------ 玩家輸入授權碼
+        const string PlayerKeyPref = "FamilyBrawl_CwaKey";
+        public bool Verifying { get; private set; }
+
+        /// <summary>
+        /// 用輸入的授權碼實際向氣象署查一次：成功才採用並加密存在這台電腦，失敗就維持原本的設定。
+        /// done(是否成功, 給玩家看的訊息)。
+        /// </summary>
+        public void UseKey(string raw, System.Action<bool, string> done)
+        {
+            if (!Verifying) StartCoroutine(VerifyKey(WeatherAPIConfig.CleanKey(raw), done));
+        }
+
+        IEnumerator VerifyKey(string key, System.Action<bool, string> done)
+        {
+            if (key.Length == 0) { done(false, "還沒有輸入授權碼"); yield break; }
+            Verifying = true;
+            while (Fetching) yield return null;
+            Fetching = true;
+            string before = Config.PlayerKey;
+            Config.PlayerKey = key;
+            string url = Config.BuildUrl();
+            Config.PlayerKey = before;
+            yield return Get(url);
+            lastFetch = Time.unscaledTime;
+            Fetching = false;
+            Verifying = false;
+
+            WeatherData w = default;
+            List<WeatherData> all = null;
+            string err = null;
+            if (getError != null || !CwaParser.TryParseAll(getText, Config.TargetLocation, out w, out all, out err))
+            {
+                done(false, "驗證失敗：" + (getError ?? err));
+                yield break;
+            }
+            Config.PlayerKey = key;
+            bool saved = LocalSecret.Save(PlayerKeyPref, key);
+            if (OfflineMode)   // 輸入授權碼就是要用即時天氣
+            {
+                OfflineMode = false;
+                PlayerPrefs.SetInt(OfflineKey, 0);
+                PlayerPrefs.Save();
+            }
+            ApplyCwa(w, all);
+            if (!AutoCycle) ShowLive();
+            done(true, "已改用中央氣象署資料：" + w.Location + " " + w.StationName + "站" + (saved ? "" : " (這台電腦無法儲存，下次要重新輸入)"));
+        }
+
+        /// <summary>清除玩家輸入的授權碼，改回其他來源。</summary>
+        public void ClearKey()
+        {
+            Config.PlayerKey = null;
+            LocalSecret.Delete(PlayerKeyPref);
+            StartCoroutine(RefreshWhenIdle());
+        }
+
+        IEnumerator RefreshWhenIdle()
+        {
+            while (Fetching) yield return null;
+            Refresh(true);
+        }
+
+        void ApplyCwa(WeatherData w, List<WeatherData> all)
+        {
+            Scan = all;
+            lastScan = Time.unscaledTime;
+            scanFromCwa = true;
+            scanProvider = "中央氣象署";
+            Apply(w, "中央氣象署");
         }
 
         /// <summary>選單「天氣來源」：切換即時天氣 / 離線模式。</summary>
@@ -174,13 +248,7 @@ namespace ApexStrike
                     WeatherData w = default;
                     List<WeatherData> all = null;
                     ok = getError == null && CwaParser.TryParseAll(getText, Config.TargetLocation, out w, out all, out err);
-                    if (ok)
-                    {
-                        Scan = all;
-                        lastScan = Time.unscaledTime;
-                        scanFromCwa = true;
-                        Apply(w, "中央氣象署");
-                    }
+                    if (ok) ApplyCwa(w, all);
                     else Debug.Log("[天氣] 中央氣象署查詢失敗 (" + (getError ?? err) + ")，改用 Open-Meteo");
                 }
                 if (!ok)
@@ -286,6 +354,7 @@ namespace ApexStrike
                 {
                     Scan = list;
                     lastScan = Time.unscaledTime;
+                    scanProvider = "Open-Meteo";
                 }
                 else scanError = "資料解析失敗：" + err;
             }
@@ -449,8 +518,8 @@ namespace ApexStrike
             {
                 switch (Source)
                 {
-                    case WeatherSource.Live: return "[LIVE API]";
-                    case WeatherSource.DemoOverride: return "[DEMO OVERRIDE]";
+                    case WeatherSource.Live: return "[即時・" + Provider + "]";
+                    case WeatherSource.DemoOverride: return Current.Real ? "[展示・" + scanProvider + "]" : "[展示・模擬]";
                     case WeatherSource.Offline: return OfflineMode ? "[離線模式]" : "[離線預設模式]";
                 }
                 return "[連線中…]";

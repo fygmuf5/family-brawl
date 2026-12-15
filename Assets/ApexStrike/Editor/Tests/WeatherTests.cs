@@ -169,6 +169,30 @@ namespace ApexStrike.Tests
         }
 
         [Test]
+        public void PlayerEnteredKeyWinsAndStaysPrivate()
+        {
+            const string fake = "CWA-00000000-1111-2222-3333-444444444444";
+            Assert.AreEqual(fake, WeatherAPIConfig.CleanKey("  setx CWA_API_KEY \"" + fake + "\"\r\n"), "連指令一起貼也只取授權碼");
+            Assert.AreEqual("abc-123", WeatherAPIConfig.CleanKey(" abc-123\n"));
+            Assert.AreEqual("", WeatherAPIConfig.CleanKey("　，。"));
+            Assert.AreEqual("", WeatherAPIConfig.CleanKey(null));
+
+            var c = new WeatherAPIConfig { EnvKey = () => "CWA-FROM-ENV", PlayerKey = fake };
+            Assert.AreEqual(fake, c.EffectiveKey, "遊戲內輸入的優先");
+            Assert.AreEqual("遊戲內輸入", c.KeySource);
+            StringAssert.DoesNotContain(fake, JsonUtility.ToJson(c), "不會寫進設定檔");
+            c.PlayerKey = null;
+            Assert.AreEqual("CWA-FROM-ENV", c.EffectiveKey, "清除後改回其他來源");
+
+            // 存在電腦裡的是加密過的內容
+            string enc = LocalSecret.Protect(fake);
+            Assert.IsNotNull(enc);
+            StringAssert.DoesNotContain("CWA", enc);
+            Assert.AreEqual(fake, LocalSecret.Unprotect(enc));
+            Assert.IsNull(LocalSecret.Unprotect("not-valid-data"));
+        }
+
+        [Test]
         public void CwaParsesAllStationsInOneRequest()
         {
             Assert.IsTrue(CwaParser.TryParseAll(SampleJson, "桃園市大園區", out var local, out var all, out var err), err);
